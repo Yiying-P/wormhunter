@@ -167,6 +167,8 @@ namespace WormHunter
         private readonly object _lock = new object();
         public readonly List<Detection> Detections = new List<Detection>();
         public readonly List<PersistenceItem> PersistenceItems = new List<PersistenceItem>();
+        public event Action<Detection> DetectionAdded;
+        public event Action<Detection> ActionCompleted;
         public long FilesScanned;
         public long BytesScanned;
         public long FilesSkippedLarge;
@@ -181,6 +183,14 @@ namespace WormHunter
         public void Add(Detection d)
         {
             lock (_lock) { Detections.Add(d); }
+            Action<Detection> handler = DetectionAdded;
+            if (handler != null) { try { handler(d); } catch { } }
+        }
+
+        public void NotifyAction(Detection d)
+        {
+            Action<Detection> handler = ActionCompleted;
+            if (handler != null) { try { handler(d); } catch { } }
         }
 
         public int CountSeverity(string sev)
@@ -418,10 +428,14 @@ namespace WormHunter
             _startupDirs = FileWalker.StartupDirs();
         }
 
+        public ScanReport Report { get { return _report; } }
+        public bool CancelRequested { get { return _opts.CancelRequested; } }
+        public void Cancel() { _opts.CancelRequested = true; }
+
         public ScanReport Run()
         {
             _paths.EnsureDirectories();
-            Log.FilePath = Path.Combine(_paths.LogDir, "scan-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".log");
+            Log.FilePath = _opts.WriteLog ? Path.Combine(_paths.LogDir, "scan-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".log") : null;
             Timer timer = new Timer();
             _report.DataDir = _paths.DataDir;
             _report.Md5SignaturesAtStart = _db.Md5Count;
@@ -467,6 +481,7 @@ namespace WormHunter
                 {
                     foreach (FileTask task in queue.GetConsumingEnumerable())
                     {
+                        if (_opts.CancelRequested) continue;
                         try { ScanOneFile(task); }
                         catch (Exception ex)
                         {
@@ -484,11 +499,14 @@ namespace WormHunter
             _scanWatch.Start();
             foreach (ScanTarget target in targets)
             {
+                if (_opts.CancelRequested) break;
                 if (File.Exists(target.Path))
                 {
                     FileTask t = new FileTask();
                     t.Path = target.Path;
                     t.Context = FileWalker.BuildContext(target.Path, Path.GetDirectoryName(target.Path), false, target.Removable, _startupDirs);
+                    t.Context.IsRoot = false;
+                    t.Context.IsExplicitRoot = false;
                     if (!FileWalker.IsUnderAny(target.Path, _excludes))
                     {
                         try { queue.Add(t); } catch { }
@@ -507,6 +525,7 @@ namespace WormHunter
                 foreach (string file in FileWalker.EnumerateFiles(target.Path, target.Recursive, _opts.FollowLinks, _excludes, skipDirs,
                     delegate() { Interlocked.Increment(ref _report.EnumerationErrors); }))
                 {
+                    if (_opts.CancelRequested) break;
                     FileTask t = new FileTask();
                     t.Path = file;
                     t.Context = FileWalker.BuildContext(file, target.Path, target.Recursive, target.Removable, _startupDirs);
@@ -520,7 +539,11 @@ namespace WormHunter
             if (_cache != null) _cache.Save();
             _report.Seconds = timer.ElapsedMs / 1000.0;
             Log.Info("文件扫描完成: " + _report.FilesScanned.ToString("N0") + " 个文件，" + Util.FormatBytes(_report.BytesScanned) + "，用时 " + _report.Seconds.ToString("0.0") + " 秒，枚举错误 " + _report.EnumerationErrors + "，读取错误 " + _report.Errors);
-            if (_opts.Fix)
+            if (_opts.CancelRequested)
+            {
+                Log.Warn("扫描已按用户请求停止，未执行清理阶段。");
+            }
+            else if (_opts.Fix)
             {
                 Cleaner cleaner = new Cleaner(_opts, _paths, _db, _report, _autorunInfos, _startupDirs);
                 cleaner.Apply();

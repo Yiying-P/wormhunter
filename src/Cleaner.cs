@@ -39,17 +39,17 @@ namespace WormHunter
             foreach (PersistenceItem item in _report.PersistenceItems)
             {
                 if (item.Kind != "Process" || item.Detection == null) continue;
-                if (!item.Detection.AutoClean) { item.Detection.CleanAction = "未终止(分数不足)"; continue; }
+                if (!item.Detection.AutoClean) { SetAction(item.Detection, "未终止(分数不足)"); continue; }
                 string err;
                 if (KillProcess(item.Pid, out err))
                 {
-                    item.Detection.CleanAction = "已终止进程 PID " + item.Pid;
+                    SetAction(item.Detection, "已终止进程 PID " + item.Pid);
                     _cleaned++;
                     Log.Ok("已终止进程 PID " + item.Pid + " " + item.ProcessPath);
                 }
                 else
                 {
-                    item.Detection.CleanAction = "终止失败: " + err;
+                    SetAction(item.Detection, "终止失败: " + err);
                     if (err != "进程已退出") { _failed++; Log.Warn("终止进程失败 PID " + item.Pid + ": " + err); }
                 }
             }
@@ -60,19 +60,19 @@ namespace WormHunter
             foreach (Detection d in snapshot)
             {
                 if (d.Category != "File") continue;
-                if (!d.AutoClean) { d.CleanAction = "未自动处理(需人工确认)"; continue; }
-                if (!File.Exists(d.Target)) { d.CleanAction = "文件已不存在"; continue; }
+                if (!d.AutoClean) { SetAction(d, "未自动处理(需人工确认)"); continue; }
+                if (!File.Exists(d.Target)) { SetAction(d, "文件已不存在"); continue; }
                 string qid, err;
                 if (_quarantine.QuarantineFile(d.Target, d, out qid, out err))
                 {
-                    d.CleanAction = "已隔离 " + qid;
+                    SetAction(d, "已隔离 " + qid);
                     quarantinedTargets.Add(d.Target);
                     _cleaned++;
                     Log.Ok("已隔离: " + d.Target + " -> " + qid + " [" + d.Rule + "]");
                 }
                 else
                 {
-                    d.CleanAction = "隔离失败: " + err;
+                    SetAction(d, "隔离失败: " + err);
                     _failed++;
                     Log.Warn("隔离失败 " + d.Target + ": " + err);
                 }
@@ -112,24 +112,25 @@ namespace WormHunter
                     Log.Warn("隔离 autorun.inf 失败 " + inf + ": " + err);
                 }
                 _report.Add(meta);
+                _report.NotifyAction(meta);
             }
 
             // 4) Clean persistence items (registry, tasks, services, WMI).
             foreach (PersistenceItem item in _report.PersistenceItems)
             {
                 if (item.Kind == "Process" || item.Detection == null) continue;
-                if (!item.Detection.AutoClean) { item.Detection.CleanAction = "未自动清理(分数不足)"; continue; }
+                if (!item.Detection.AutoClean) { SetAction(item.Detection, "未自动清理(分数不足)"); continue; }
                 string err;
                 bool ok = CleanPersistenceItem(item, admin, out err);
                 if (ok)
                 {
-                    item.Detection.CleanAction = "已清理";
+                    SetAction(item.Detection, "已清理");
                     _cleaned++;
                     Log.Ok("已清理 " + item.Kind + ": " + item.Detection.Target);
                 }
                 else
                 {
-                    item.Detection.CleanAction = "清理失败: " + err;
+                    SetAction(item.Detection, "清理失败: " + err);
                     _failed++;
                     Log.Warn("清理失败 " + item.Kind + " " + item.Detection.Target + ": " + err);
                 }
@@ -140,6 +141,12 @@ namespace WormHunter
             if (repaired > 0) Log.Ok("已恢复可移动磁盘隐藏文件属性 " + repaired + " 项。");
             Log.Plain("清理完成: 成功 " + _cleaned + " 项，失败 " + _failed + " 项。隔离区: " + _paths.QuarantineDir);
             Log.Plain("==========================================");
+        }
+
+        private void SetAction(Detection d, string action)
+        {
+            d.CleanAction = action;
+            _report.NotifyAction(d);
         }
 
         private static bool KillProcess(int pid, out string error)

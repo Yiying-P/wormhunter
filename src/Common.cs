@@ -11,7 +11,7 @@ namespace WormHunter
     public static class VersionInfo
     {
         public const string Name = "WormHunter";
-        public const string Version = "1.0.0";
+        public const string Version = "1.1.0";
     }
 
     public sealed class Detection
@@ -59,6 +59,8 @@ namespace WormHunter
         public int Threads = Math.Max(2, Math.Min(8, Environment.ProcessorCount));
         public long MaxFileSize = 256L * 1024 * 1024;
         public bool MaxSizeExplicit = false;
+        public bool WriteLog = true;
+        public volatile bool CancelRequested = false;
         public List<string> Excludes = new List<string>();
         public string DataDir;
     }
@@ -145,17 +147,23 @@ namespace WormHunter
         private static readonly object Sync = new object();
         public static bool Quiet = false;
         public static string FilePath;
+        public static event Action<string> OnMessage;
 
         public static void Line(string text)
         {
             lock (Sync)
             {
-                Console.WriteLine(text);
+                try { Console.WriteLine(text); } catch { }
                 if (!string.IsNullOrEmpty(FilePath))
                 {
                     try { File.AppendAllText(FilePath, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + text + Environment.NewLine, Encoding.UTF8); }
                     catch { }
                 }
+            }
+            Action<string> handler = OnMessage;
+            if (handler != null)
+            {
+                try { handler(text); } catch { }
             }
         }
 

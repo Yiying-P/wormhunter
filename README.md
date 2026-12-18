@@ -1,8 +1,19 @@
 # WormHunter · Windows 蠕虫专杀
 
-一个轻量、开源、可离线运行的 Windows 蠕虫查杀工具：**多线程哈希查杀 + 蠕虫行为启发式 + 启动项/服务/计划任务/WMI 持久化清理 + AES 隔离恢复**。
+一个轻量、开源、可离线运行的 Windows 蠕虫查杀工具：**图形界面 + 实时动态 + Windows 右侧通知中心反馈 + 多线程哈希查杀 + 蠕虫行为启发式 + 持久化清理 + AES 隔离恢复 + 自动更新病毒库**。
 
 > 定位：用于清理已知样本与典型蠕虫持久化/传播行为，不作为免杀、加载器或对抗安全软件的项目。工具本身不隐藏自身、不修改其他安全软件。
+
+## 图形界面（WormHunterUI.exe）
+
+- **一键操作**：快速扫描、全盘扫描、查杀清理、更新病毒库、停止、刷新/恢复隔离区。
+- **实时动态**：主列表逐条实时显示时间、级别、类别、动作（已隔离/已清理/已终止）、具体对象、命中规则与说明；顶部统计卡片和进度状态同步刷新。
+- **Windows 通知中心反馈**：每次隔离/清理/终止/发现高危项都会通过 Windows Toast 通知推送到屏幕右下角，并保留在右侧“通知中心”里。通知内容包含动作、对象、完整路径、命中规则和关键说明。首次运行会在开始菜单创建带 AppUserModelID 的快捷方式以保证 Toast 在 Windows 10/11 上正常归档。
+  - 若系统开启了“请勿打扰/专注”，横幅会被静音，但记录仍会进入右侧通知中心；可在“设置与病毒库 → 打开 Windows 通知设置”中调整。
+- **实时防护**：勾选后监控桌面、下载、文档、临时目录、启动目录、AppData/ProgramData 顶层和可移动磁盘；新文件落地后自动检查。默认“实时自动隔离”开启，只隔离高分项，隔离文件可在界面中一键恢复。
+- **自动更新病毒库**：默认每 24 小时在后台自动拉取 ClamAV + VirusShare 增量内容，完成后热加载索引；可在设置中改为 6/12 小时、7 天或关闭，也可点击“立即更新”。
+- **托盘常驻**：关闭窗口默认最小化到系统托盘，右键托盘可快速扫描/查杀/更新/退出；支持开机自动启动（当前用户）。
+- **设置持久化**：保存在 `%LOCALAPPDATA%\WormHunter\settings.ini`。
 
 ## 为什么快
 
@@ -69,7 +80,11 @@
 build.bat
 ```
 
-产物：`dist\WormHunter.exe`（单文件，无第三方依赖）。GitHub Actions 也会在每次 push 时构建并上传 artifact。
+产物（均无第三方依赖）：
+- `dist\WormHunterUI.exe`：图形界面版，双击运行；
+- `dist\WormHunter.exe`：命令行版，用于脚本/终端。
+
+GitHub Actions 也会在每次 push 时构建并上传两个 exe 作为 artifact。
 
 也可以直接运行 PowerShell：
 
@@ -79,7 +94,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 
 ## 使用
 
-默认数据目录：`%LOCALAPPDATA%\WormHunter`（可用 `--data DIR` 改到任意位置）。建议**右键以管理员身份运行**终端，否则计划任务、服务、WMI、其他用户目录的清理会被系统拒绝。
+日常使用直接双击 **`WormHunterUI.exe`**：首次启动若病毒库为空/过期会自动在后台更新；点击“快速扫描”只检测，点击“查杀清理”自动隔离高分项并清理持久化项，右侧通知中心会逐条显示“已隔离/已清理”的具体对象与规则。
+
+默认数据目录：`%LOCALAPPDATA%\WormHunter`（命令行可用 `--data DIR` 改到任意位置）。建议**右键以管理员身份运行**，否则计划任务、服务、WMI、其他用户目录的清理会被系统拒绝；实时防护与用户目录查杀在普通权限下也可工作。
 
 ### 1. 首次更新病毒库
 
@@ -208,6 +225,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\run-tests.ps1
 
 测试脚本会把 exe 复制到 `%LOCALAPPDATA%\WormHunterTest` 后运行，避免工作区低完整性标签影响注册表写入测试。测试夹具均为无害合成文件，不包含真实恶意样本。
 
+图形界面与实时防护的手工验收流程：
+1. 启动 `WormHunterUI.exe`，确认状态栏显示“实时防护运行中”；
+2. 在桌面创建一个隐藏的合成样本（例如 `test.pdf.exe`，内容包含 `autorun.inf CopyFileA GetDriveTypeA SetFileAttributesA` 字符串）；
+3. 约 2–4 秒后主列表应实时出现一条“已隔离”，右侧通知中心出现同名通知，内容包含动作、文件路径、命中规则；隔离区计数 +1，可在“隔离区”页恢复。
+
 ## 目录结构
 
 ```text
@@ -223,6 +245,9 @@ wormhunter/
     Persistence.cs             启动项/服务/计划任务/WMI/进程
     Cleaner.cs                 清理与恢复
     Quarantine.cs              AES 隔离区
+    MainForm.cs                WinForms 主界面、实时防护、托盘、设置
+    ToastNotifier.cs           Windows 10/11 Toast 通知（AppUserModelID + WinRT）
+    Settings.cs                自动更新/实时防护/托盘设置持久化
     Common.cs                  模型与工具
   tests/run-tests.ps1          端到端测试
   .github/workflows/build.yml  CI 构建
@@ -231,8 +256,9 @@ wormhunter/
 
 ## 已知边界
 
-- 无实时文件监控、无内核驱动、无内存扫描；需要主动运行 `scan` 或 `clean`。
+- 实时防护基于 `FileSystemWatcher`，不是内核 minifilter，无法拦截已在执行前的每一次写入或内存注入；全盘查杀按需执行。
 - 不解压压缩包、不模拟 Office 宏、不实现 ClamAV 逻辑/NDB/YARA 引擎。
+- Windows 10/11 的“请勿打扰/专注”会静音通知横幅；通知仍会归档到右侧通知中心。若通知中心完全关闭，界面主列表和托盘提示仍然可见。
 - 纯哈希对加壳、改一个字节的变种无效；启发式会有误报，默认高阈值 + 隔离区可逆。
 - 计划任务/服务/WMI 清理需要管理员权限；非管理员时这些项会显示清理失败或跳过。
 - 不处理 Bootkit / 已在运行的内核级恶意驱动。

@@ -9,16 +9,21 @@ if (!(Test-Path $csc)) {
 }
 if (!(Test-Path $csc)) { throw "csc.exe not found (.NET Framework 4.x required)" }
 $fw = Split-Path -Parent $csc
-$out = Join-Path $dist "WormHunter.exe"
 $files = Get-ChildItem -Path $src -Filter "*.cs" | ForEach-Object { $_.FullName }
 $refs = @(
     "System.dll",
     "System.Core.dll",
     "System.Xml.dll",
     "System.Management.dll",
-    "System.IO.Compression.dll"
+    "System.IO.Compression.dll",
+    "System.Windows.Forms.dll",
+    "System.Drawing.dll"
 ) | ForEach-Object { "/r:" + (Join-Path $fw $_) }
-$argsList = @("/nologo", "/optimize+", "/unsafe+", "/platform:x64", "/target:exe", "/out:$out") + $refs + $files
-& $csc $argsList
-if ($LASTEXITCODE -ne 0) { throw "build failed (exit $LASTEXITCODE)" }
-Write-Host "[+] built: $out"
+$cli = Join-Path $dist "WormHunter.exe"
+$gui = Join-Path $dist "WormHunterUI.exe"
+& $csc (@("/nologo", "/optimize+", "/unsafe+", "/platform:x64", "/target:exe", "/main:WormHunter.Program", "/out:$cli") + $refs + $files)
+if ($LASTEXITCODE -ne 0) { throw "CLI build failed (exit $LASTEXITCODE)" }
+& $csc (@("/nologo", "/optimize+", "/unsafe+", "/platform:x64", "/target:winexe", "/main:WormHunter.GuiProgram", "/out:$gui") + $refs + $files)
+if ($LASTEXITCODE -ne 0) { throw "GUI build failed (exit $LASTEXITCODE)" }
+Write-Host "[+] built: $cli"
+Write-Host "[+] built: $gui"

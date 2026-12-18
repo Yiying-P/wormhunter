@@ -11,6 +11,7 @@ namespace WormHunter
 {
     public static class Updater
     {
+        public static volatile string ProgressText = "";
         private static readonly string[] ClamMirrors = new string[]
         {
             "https://packages.microsoft.com/clamav/",
@@ -40,6 +41,9 @@ namespace WormHunter
         public static int Run(UpdateOptions opts, RuntimePaths paths)
         {
             paths.EnsureDirectories();
+            if (string.IsNullOrEmpty(Log.FilePath))
+                Log.FilePath = Path.Combine(paths.LogDir, "update-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".log");
+            ProgressText = "准备更新...";
             Log.Info("数据目录: " + paths.DataDir);
             Timer total = new Timer();
             if (opts.DoClamAv)
@@ -58,6 +62,7 @@ namespace WormHunter
                 catch (Exception ex) { Log.Error("构建哈希索引失败: " + ex.Message); Log.Error(ex.StackTrace ?? ""); return 2; }
             }
             WriteMeta(paths);
+            ProgressText = "完成";
             Log.Ok("更新流程结束，用时 " + (total.ElapsedMs / 1000.0).ToString("0.0") + " 秒");
             return 0;
         }
@@ -65,6 +70,7 @@ namespace WormHunter
         private static void UpdateClamAv(UpdateOptions opts, RuntimePaths paths)
         {
             Log.Info("=== ClamAV 官方镜像哈希库 ===");
+            ProgressText = "检查 ClamAV 病毒库...";
             foreach (string name in ClamFiles)
             {
                 string dest = Path.Combine(paths.ClamRawDir, name);
@@ -104,6 +110,7 @@ namespace WormHunter
                         continue;
                     }
                 }
+                ProgressText = "下载 " + name + " (" + (info.Length > 0 ? Util.FormatBytes(info.Length) : "未知大小") + ")...";
                 Log.Info("下载 " + name + " (" + (info.Length > 0 ? Util.FormatBytes(info.Length) : "未知大小") + ") ...");
                 Timer t = new Timer();
                 DownloadFile(baseUrl, dest, info, Math.Max(4, opts.Jobs), opts.Force, null);
@@ -114,6 +121,7 @@ namespace WormHunter
         private static void UpdateVirusShare(UpdateOptions opts, RuntimePaths paths)
         {
             Log.Info("=== VirusShare 全量 MD5 哈希列表 ===");
+            ProgressText = "读取 VirusShare 列表...";
             List<int> ids = FetchVirusShareIds();
             if (ids.Count == 0)
             {
@@ -128,6 +136,7 @@ namespace WormHunter
             }
             if (opts.VsLimit > 0 && selected.Count > opts.VsLimit) selected = selected.GetRange(0, opts.VsLimit);
             Log.Info("本次选中 " + selected.Count + " 个列表文件（全部列表 " + ids.Count + " 个）。");
+            ProgressText = "下载 VirusShare 0/" + selected.Count;
 
             int next = -1;
             int done = 0, skipped = 0, failed = 0;
@@ -159,6 +168,7 @@ namespace WormHunter
                             lock (doneLock)
                             {
                                 done++;
+                                ProgressText = "下载 VirusShare " + done + "/" + total + (failed > 0 ? "（失败 " + failed + "）" : "");
                                 if (done % 20 == 0 || done == total)
                                     Log.Info("VirusShare 进度 " + done + "/" + total + "（失败 " + failed + "）");
                             }
@@ -207,6 +217,7 @@ namespace WormHunter
         private static void BuildDatabases(UpdateOptions opts, RuntimePaths paths)
         {
             Log.Info("=== 构建二进制哈希索引 ===");
+            ProgressText = "解析并构建哈希索引...";
             string[] cvds = Directory.GetFiles(paths.ClamRawDir, "*.cvd");
             Array.Sort(cvds, StringComparer.OrdinalIgnoreCase);
             foreach (string cvd in cvds)
@@ -344,7 +355,7 @@ namespace WormHunter
             if (info == null) info = Head(url);
             if (info.Length <= 0 || !info.AcceptRanges || connections <= 1)
             {
-                DownloadSingle(url, dest);
+                DownloadSingle(url, dest, info);
                 return;
             }
             string work = dest + ".segments";
@@ -403,22 +414,43 @@ namespace WormHunter
             try { Directory.Delete(work, true); } catch { }
         }
 
-        private static void DownloadSingle(string url, string dest)
+        private static void DownloadSingle(string url, string dest, RemoteInfo info)
         {
             string tmp = dest + ".part";
+            long expected = info != null ? info.Length : -1;
             Exception last = null;
-            for (int attempt = 0; attempt < 3; attempt++)
+            for (int attempt = 0; attempt < 4; attempt++)
             {
                 try
                 {
+                    long have = File.Exists(tmp) ? new FileInfo(tmp).Length : 0;
+                    if (expected > 0 && have == expected)
+                    {
+                        if (File.Exists(dest)) File.Delete(dest);
+                        File.Move(tmp, dest);
+                        return;
+                    }
+                    if (expected > 0 && have > expected) { File.Delete(tmp); have = 0; }
                     HttpWebRequest req = CreateRequest(url, "GET", 60000);
+                    if (have > 0 && (expected < 0 || have < expected)) req.AddRange(have);
                     using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
                     using (Stream rs = resp.GetResponseStream())
-                    using (FileStream fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20))
                     {
-                        byte[] buf = new byte[1 << 16];
-                        int n;
-                        while ((n = rs.Read(buf, 0, buf.Length)) > 0) fs.Write(buf, 0, n);
+                        bool append = have > 0 && resp.StatusCode == HttpStatusCode.PartialContent;
+                        using (FileStream fs = new FileStream(tmp, append ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20))
+                        {
+                            byte[] buf = new byte[1 << 16];
+                            int n;
+                            while ((n = rs.Read(buf, 0, buf.Length)) > 0) fs.Write(buf, 0, n);
+                        }
+                    }
+                    long got = File.Exists(tmp) ? new FileInfo(tmp).Length : 0;
+                    if (expected > 0 && got != expected)
+                    {
+                        // Completed partial data can be resumed on the next attempt; a wrong
+                        // full-size result is removed and downloaded again from scratch.
+                        if (got > expected) { File.Delete(tmp); }
+                        throw new IOException("下载长度不符，期望 " + expected + "，当前 " + got);
                     }
                     if (File.Exists(dest)) File.Delete(dest);
                     File.Move(tmp, dest);
@@ -427,7 +459,7 @@ namespace WormHunter
                 catch (Exception ex)
                 {
                     last = ex;
-                    try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+                    // Keep a valid partial .part file for the next attempt / next run.
                     Thread.Sleep(500 * (attempt + 1));
                 }
             }

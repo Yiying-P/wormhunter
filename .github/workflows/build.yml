@@ -22,10 +22,13 @@ jobs:
         run: |
           .\dist\WormHunter.exe version
           .\dist\WormHunter.exe status --data .\.ci-data
+          Test-Path .\dist\WormHunterUI.exe
 
-      - name: Upload executable
+      - name: Upload executables
         uses: actions/upload-artifact@v4
         with:
           name: WormHunter-win-x64
-          path: dist/WormHunter.exe
+          path: |
+            dist/WormHunter.exe
+            dist/WormHunterUI.exe
           if-no-files-found: error
