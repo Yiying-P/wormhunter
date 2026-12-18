@@ -247,8 +247,8 @@ namespace WormHunter
             sb.AppendLine("sha256_count=" + sha);
             sb.AppendLine("md5_bytes=" + (File.Exists(paths.Md5Bin) ? new FileInfo(paths.Md5Bin).Length.ToString() : "0"));
             sb.AppendLine("sha256_bytes=" + (File.Exists(paths.Sha256Bin) ? new FileInfo(paths.Sha256Bin).Length.ToString() : "0"));
-            int vsFiles = File.Exists(paths.VsRawDir) ? Directory.GetFiles(paths.VsRawDir, "VirusShare_*.md5").Length : 0;
-            int cvdFiles = File.Exists(paths.ClamRawDir) ? Directory.GetFiles(paths.ClamRawDir, "*.cvd").Length : 0;
+            int vsFiles = Directory.Exists(paths.VsRawDir) ? Directory.GetFiles(paths.VsRawDir, "VirusShare_*.md5").Length : 0;
+            int cvdFiles = Directory.Exists(paths.ClamRawDir) ? Directory.GetFiles(paths.ClamRawDir, "*.cvd").Length : 0;
             sb.AppendLine("virusshare_files=" + vsFiles);
             sb.AppendLine("clamav_cvd_files=" + cvdFiles);
             try { Directory.CreateDirectory(paths.DbDir); File.WriteAllText(paths.MetaFile, sb.ToString(), Encoding.UTF8); } catch { }
