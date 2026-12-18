@@ -1,0 +1,31 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build with .NET Framework csc
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
+
+      - name: Smoke test CLI
+        shell: powershell
+        run: |
+          .\dist\WormHunter.exe version
+          .\dist\WormHunter.exe status --data .\.ci-data
+
+      - name: Upload executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: WormHunter-win-x64
+          path: dist/WormHunter.exe
+          if-no-files-found: error

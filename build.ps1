@@ -1,0 +1,24 @@
+$ErrorActionPreference = "Stop"
+$root = Split-Path -Parent $MyInvocation.MyCommand.Path
+$src = Join-Path $root "src"
+$dist = Join-Path $root "dist"
+if (!(Test-Path $dist)) { New-Item -ItemType Directory -Path $dist | Out-Null }
+$csc = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+if (!(Test-Path $csc)) {
+    $csc = Join-Path $env:WINDIR "Microsoft.NET\Framework\v4.0.30319\csc.exe"
+}
+if (!(Test-Path $csc)) { throw "csc.exe not found (.NET Framework 4.x required)" }
+$fw = Split-Path -Parent $csc
+$out = Join-Path $dist "WormHunter.exe"
+$files = Get-ChildItem -Path $src -Filter "*.cs" | ForEach-Object { $_.FullName }
+$refs = @(
+    "System.dll",
+    "System.Core.dll",
+    "System.Xml.dll",
+    "System.Management.dll",
+    "System.IO.Compression.dll"
+) | ForEach-Object { "/r:" + (Join-Path $fw $_) }
+$argsList = @("/nologo", "/optimize+", "/unsafe+", "/platform:x64", "/target:exe", "/out:$out") + $refs + $files
+& $csc $argsList
+if ($LASTEXITCODE -ne 0) { throw "build failed (exit $LASTEXITCODE)" }
+Write-Host "[+] built: $out"

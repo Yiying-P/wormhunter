@@ -1,0 +1,22 @@
+# Build output
+dist/
+bin/
+obj/
+*.exe
+*.pdb
+*.user
+*.suo
+
+# Local test / scratch data
+.testdata/
+.tmp/
+quarantine/
+data/
+
+# Downloaded signature sources and compiled indexes (rebuild with: WormHunter update)
+db/*
+!db/README.md
+
+# Scanner artifacts
+scan-cache.tsv
+*.log
