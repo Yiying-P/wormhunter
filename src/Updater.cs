@@ -143,7 +143,11 @@ namespace WormHunter
             int total = selected.Count;
             object doneLock = new object();
 
-            int workerCount = Math.Max(1, Math.Min(opts.Jobs, total));
+            // Each list is downloaded with several ranged connections. VirusShare throttles a
+            // single stream heavily, so a few parallel segments per file is much faster than
+            // many single-stream files.
+            int perFileConnections = 6;
+            int workerCount = Math.Max(1, Math.Min(Math.Max(2, opts.Jobs / 2), total));
             List<Thread> threads = new List<Thread>();
             for (int w = 0; w < workerCount; w++)
             {
@@ -164,7 +168,7 @@ namespace WormHunter
                                 lock (doneLock) { done++; skipped++; }
                                 continue;
                             }
-                            DownloadFile(url, dest, null, 1, true, null);
+                            DownloadFile(url, dest, null, perFileConnections, true, null);
                             lock (doneLock)
                             {
                                 done++;
@@ -358,6 +362,7 @@ namespace WormHunter
                 DownloadSingle(url, dest, info);
                 return;
             }
+            try { if (File.Exists(dest + ".part")) File.Delete(dest + ".part"); } catch { }
             string work = dest + ".segments";
             string meta = Path.Combine(work, "total.txt");
             if (Directory.Exists(work))
