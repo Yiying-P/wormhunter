@@ -12,6 +12,7 @@ namespace WormHunter
     public static class Updater
     {
         public static volatile string ProgressText = "";
+        public static volatile string LastError = "";
         private static readonly string[] ClamMirrors = new string[]
         {
             "https://packages.microsoft.com/clamav/",
@@ -44,6 +45,7 @@ namespace WormHunter
             if (string.IsNullOrEmpty(Log.FilePath))
                 Log.FilePath = Path.Combine(paths.LogDir, "update-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".log");
             ProgressText = "准备更新...";
+            LastError = "";
             Log.Info("数据目录: " + paths.DataDir);
             Timer total = new Timer();
             if (opts.DoClamAv)
@@ -59,7 +61,14 @@ namespace WormHunter
             if (!opts.NoBuild)
             {
                 try { BuildDatabases(opts, paths); }
-                catch (Exception ex) { Log.Error("构建哈希索引失败: " + ex.Message); Log.Error(ex.StackTrace ?? ""); return 2; }
+                catch (Exception ex)
+                {
+                    LastError = ex.Message;
+                    ProgressText = "失败";
+                    Log.Error("构建哈希索引失败: " + ex.Message);
+                    Log.Error(ex.StackTrace ?? "");
+                    return 2;
+                }
             }
             WriteMeta(paths);
             ProgressText = "完成";

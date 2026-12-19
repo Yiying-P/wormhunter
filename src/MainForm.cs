@@ -26,7 +26,17 @@ namespace WormHunter
                 foreach (string a in args)
                     if (string.Equals(a, "--minimized", StringComparison.OrdinalIgnoreCase)) minimized = true;
             }
-            Application.Run(new MainForm(minimized));
+            bool createdNew;
+            using (Mutex single = new Mutex(true, "Local\\WormHunterUI_SingleInstance", out createdNew))
+            {
+                if (!createdNew)
+                {
+                    MessageBox.Show("WormHunter 已在运行。\n请从系统托盘双击图标打开主界面，不要重复启动多个窗口。",
+                        "WormHunter 蠕虫专杀", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return 0;
+                }
+                Application.Run(new MainForm(minimized));
+            }
             return 0;
         }
     }
@@ -1086,6 +1096,15 @@ namespace WormHunter
             uo.DataDir = _paths.DataDir;
             uo.DoClamAv = true; uo.DoVirusShare = true; uo.Jobs = jobs;
 
+            // Release the memory-mapped index before rebuilding: on Windows an open mapping
+            // otherwise blocks replacing md5.bin with the freshly built index.
+            _dbLock.EnterWriteLock();
+            try
+            {
+                if (_db != null) { _db.Dispose(); _db = null; }
+            }
+            finally { _dbLock.ExitWriteLock(); }
+
             Task<int> task = Task.Factory.StartNew<int>(delegate
             {
                 return Updater.Run(uo, _paths);
@@ -1100,33 +1119,25 @@ namespace WormHunter
         {
             int rc = task.IsFaulted ? -1 : task.Result;
             _updateRunning = false;
-            if (rc == 0)
+            string taskError = "";
+            if (task.IsFaulted && task.Exception != null)
+                taskError = task.Exception.GetBaseException().Message;
+            LoadDatabase();
+            if (rc == 0 && _db != null)
             {
-                try
-                {
-                    _dbLock.EnterWriteLock();
-                    try
-                    {
-                        if (_db != null) _db.Dispose();
-                        _db = new SignatureDatabase(_paths);
-                    }
-                    finally { _dbLock.ExitWriteLock(); }
-                    _settings.LastUpdateUtc = DateTime.UtcNow;
-                    _settings.Save(_paths);
-                    UpdateDbLabels();
-                    _lblStatus.Text = "病毒库更新完成：MD5 " + (_db == null ? 0 : _db.Md5Count).ToString("N0") + " 条，SHA256 " + (_db == null ? 0 : _db.Sha256Count).ToString("N0") + " 条";
-                    EnqueueToast("WormHunter 病毒库更新完成", _lblStatus.Text, false);
-                }
-                catch (Exception ex)
-                {
-                    _lblStatus.Text = "病毒库已下载但加载失败：" + ex.Message;
-                    EnqueueToast("WormHunter 病毒库加载失败", ex.Message, true);
-                }
+                _settings.LastUpdateUtc = DateTime.UtcNow;
+                _settings.Save(_paths);
+                UpdateDbLabels();
+                _lblStatus.Text = "病毒库更新完成：MD5 " + _db.Md5Count.ToString("N0") + " 条，SHA256 " + _db.Sha256Count.ToString("N0") + " 条";
+                EnqueueToast("WormHunter 病毒库更新完成", _lblStatus.Text, false);
             }
             else
             {
-                _lblStatus.Text = "病毒库更新失败，请检查网络或查看日志";
-                EnqueueToast("WormHunter 病毒库更新失败", "请检查网络连接，详情见数据目录下 logs\\update-*.log", true);
+                string detail = !string.IsNullOrEmpty(Updater.LastError) ? Updater.LastError : taskError;
+                if (string.IsNullOrEmpty(detail)) detail = "请检查网络连接或代理设置";
+                if (detail.Length > 160) detail = detail.Substring(0, 157) + "...";
+                _lblStatus.Text = "病毒库更新失败：" + detail;
+                EnqueueToast("WormHunter 病毒库更新失败", detail + "。日志：logs\\update-*.log", true);
             }
             _progress.Style = ProgressBarStyle.Continuous;
             _progress.Value = 0;

@@ -17,6 +17,7 @@ namespace WormHunter
         private readonly string _path;
         private readonly int _hashSize;
         private byte[] _managed;
+        private FileStream _mapStream;
         private MemoryMappedFile _mmf;
         private MemoryMappedViewAccessor _view;
         private byte* _viewBase;
@@ -45,7 +46,10 @@ namespace WormHunter
             }
             else
             {
-                _mmf = MemoryMappedFile.CreateFromFile(path, FileMode.Open, null, 0, MemoryMappedFileAccess.Read);
+                // FileShare.Delete lets a running GUI keep its current mapping while an update
+                // (from this or another instance) atomically replaces md5.bin on disk.
+                _mapStream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                _mmf = MemoryMappedFile.CreateFromFile(_mapStream, null, 0, MemoryMappedFileAccess.Read, HandleInheritability.None, true);
                 _view = _mmf.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read);
                 _view.SafeMemoryMappedViewHandle.AcquirePointer(ref _viewBase);
                 _ptr = _viewBase + _view.PointerOffset;
@@ -102,6 +106,7 @@ namespace WormHunter
             }
             if (_view != null) { try { _view.Dispose(); } catch { } _view = null; }
             if (_mmf != null) { try { _mmf.Dispose(); } catch { } _mmf = null; }
+            if (_mapStream != null) { try { _mapStream.Dispose(); } catch { } _mapStream = null; }
             _managed = null;
             _count = 0;
         }

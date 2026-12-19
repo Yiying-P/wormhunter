@@ -29,6 +29,36 @@ namespace WormHunter
 
         private static readonly Regex HexToken = new Regex(@"(?<![0-9a-fA-F])[0-9a-fA-F]{32,64}(?![0-9a-fA-F])", RegexOptions.Compiled);
 
+        private static void ReplaceOutputWithRetry(string tmp, string outputPath)
+        {
+            Exception last = null;
+            for (int attempt = 0; attempt < 8; attempt++)
+            {
+                try
+                {
+                    if (File.Exists(outputPath))
+                    {
+                        FileAttributes attrs = File.GetAttributes(outputPath);
+                        if ((attrs & FileAttributes.ReadOnly) != 0) File.SetAttributes(outputPath, attrs & ~FileAttributes.ReadOnly);
+                        File.Delete(outputPath);
+                    }
+                    File.Move(tmp, outputPath);
+                    return;
+                }
+                catch (IOException ex)
+                {
+                    last = ex;
+                    Thread.Sleep(250 * (attempt + 1));
+                }
+                catch (UnauthorizedAccessException ex)
+                {
+                    last = ex;
+                    Thread.Sleep(250 * (attempt + 1));
+                }
+            }
+            throw new IOException("无法替换病毒库索引 " + outputPath + "：文件可能正被其他程序占用（请关闭重复打开的 WormHunter/WormHunterUI 窗口后重试）。" + (last == null ? "" : " 详情: " + last.Message), last);
+        }
+
         public static void BuildIndex(bool sha256, List<string> textSources, string chunkDir, string outputPath, bool force, Action<string> log)
         {
             int size = sha256 ? 32 : 16;
@@ -61,8 +91,7 @@ namespace WormHunter
             string tmp = outputPath + ".tmp";
             if (File.Exists(tmp)) File.Delete(tmp);
             MergeWithFanIn(chunks, tmp, size, 48, chunkDir, log);
-            if (File.Exists(outputPath)) File.Delete(outputPath);
-            File.Move(tmp, outputPath);
+            ReplaceOutputWithRetry(tmp, outputPath);
             long count = new FileInfo(outputPath).Length / size;
             log((sha256 ? "SHA256" : "MD5") + " 索引完成: " + count.ToString("N0") + " 条，文件 " + Util.FormatBytes(new FileInfo(outputPath).Length));
             CleanupMergeTemps(chunkDir);
