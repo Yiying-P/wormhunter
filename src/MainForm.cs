@@ -27,7 +27,7 @@ namespace WormHunter
                     if (string.Equals(a, "--minimized", StringComparison.OrdinalIgnoreCase)) minimized = true;
             }
             bool createdNew;
-            using (Mutex single = new Mutex(true, "Local\\WormHunterUI_SingleInstance", out createdNew))
+            using (Mutex single = new Mutex(true, "Local\\WormHunter_SingleInstance", out createdNew))
             {
                 if (!createdNew)
                 {
@@ -121,7 +121,7 @@ namespace WormHunter
             this.ForeColor = TextColor;
             this.Font = new Font("Microsoft YaHei UI", 9F);
             this.StartPosition = FormStartPosition.CenterScreen;
-            this.Icon = SystemIcons.Shield;
+            this.Icon = LoadAppIcon();
             this.DoubleBuffered = true;
 
             BuildUi();
@@ -154,6 +154,17 @@ namespace WormHunter
             this.Shown += MainForm_Shown;
             this.FormClosing += MainForm_FormClosing;
             this.FormClosed += MainForm_FormClosed;
+        }
+
+        private static Icon LoadAppIcon()
+        {
+            try
+            {
+                Icon icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+                if (icon != null) return icon;
+            }
+            catch { }
+            return SystemIcons.Shield;
         }
 
         // ------------------------------------------------------------------ UI
@@ -590,7 +601,7 @@ namespace WormHunter
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("退出", null, delegate { ExitApplication(); });
             _tray = new NotifyIcon();
-            _tray.Icon = SystemIcons.Shield;
+            _tray.Icon = this.Icon ?? SystemIcons.Shield;
             _tray.Text = "WormHunter 蠕虫专杀";
             _tray.Visible = true;
             _tray.ContextMenuStrip = menu;

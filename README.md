@@ -6,7 +6,7 @@
 >
 > **精度策略（v1.2.0）**：默认高精度模式。只有命中病毒库哈希的文件才会被标记为“确认”并自动隔离；启发式只输出“可疑，仅提示”，不会自动删除或清理。设置里可切换“仅哈希模式”彻底关闭启发式。
 
-## 图形界面（WormHunterUI.exe）
+## 图形界面（WormHunter.exe）
 
 - **一键操作**：快速扫描、全盘扫描、查杀清理、更新病毒库、停止、刷新/恢复隔离区。
 - **实时动态**：主列表逐条实时显示时间、级别、类别、动作（已隔离/已清理/已终止）、具体对象、命中规则与说明；顶部统计卡片和进度状态同步刷新。
@@ -93,10 +93,10 @@ build.bat
 ```
 
 产物（均无第三方依赖）：
-- `dist\WormHunterUI.exe`：图形界面版，双击运行；
-- `dist\WormHunter.exe`：命令行版，用于脚本/终端。
+- **`dist\WormHunter.exe`：唯一主程序，图形界面版，双击直接打开，无控制台窗口，无第三方 DLL/运行时安装依赖（仅需系统自带 .NET Framework 4.x）。**
+- `dist\WormHunterCLI.exe`：可选的命令行版，用于脚本/终端与自动化测试。
 
-GitHub Actions 也会在每次 push 时构建并上传两个 exe 作为 artifact。
+GitHub Actions 会在每次 push 时构建并上传两个 exe 作为 artifact；普通用户只需取 `WormHunter.exe` 一个文件。
 
 也可以直接运行 PowerShell：
 
@@ -106,14 +106,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 
 ## 使用
 
-日常使用直接双击 **`WormHunterUI.exe`**：首次启动若病毒库为空/过期会自动在后台更新；点击“快速扫描”只检测，点击“查杀清理”只会自动隔离**哈希确认**的文件并清理指向这些文件的持久化项；启发式“可疑”项仅显示在列表中供人工判断。右侧通知中心只推送确认威胁的“已隔离/已清理”结果。
+日常使用直接双击 **`WormHunter.exe`**：首次启动若病毒库为空/过期会自动在后台更新；点击“快速扫描”只检测，点击“查杀清理”只会自动隔离**哈希确认**的文件并清理指向这些文件的持久化项；启发式“可疑”项仅显示在列表中供人工判断。右侧通知中心只推送确认威胁的“已隔离/已清理”结果。
 
 默认数据目录：`%LOCALAPPDATA%\WormHunter`（命令行可用 `--data DIR` 改到任意位置）。建议**右键以管理员身份运行**，否则计划任务、服务、WMI、其他用户目录的清理会被系统拒绝；实时防护与用户目录查杀在普通权限下也可工作。
 
 ### 1. 首次更新病毒库
 
 ```bat
-dist\WormHunter.exe update
+dist\WormHunterCLI.exe update
 ```
 
 默认会：
@@ -124,19 +124,19 @@ dist\WormHunter.exe update
 只想先快速试用（只下 ClamAV + 前 20 份 VirusShare，约 100MB）：
 
 ```bat
-dist\WormHunter.exe update --vs-limit 20
+dist\WormHunterCLI.exe update --vs-limit 20
 ```
 
 只更新 ClamAV：
 
 ```bat
-dist\WormHunter.exe update --no-virusshare
+dist\WormHunterCLI.exe update --no-virusshare
 ```
 
 重新下载并重建：
 
 ```bat
-dist\WormHunter.exe update --force --jobs 16
+dist\WormHunterCLI.exe update --force --jobs 16
 ```
 
 `update` 选项：
@@ -157,10 +157,10 @@ dist\WormHunter.exe update --force --jobs 16
 ### 2. 扫描
 
 ```bat
-dist\WormHunter.exe scan --quick
-dist\WormHunter.exe scan --full
-dist\WormHunter.exe scan D:\ --full --json report.json
-dist\WormHunter.exe scan C:\Users\Public --aggressive --threads 8
+dist\WormHunterCLI.exe scan --quick
+dist\WormHunterCLI.exe scan --full
+dist\WormHunterCLI.exe scan D:\ --full --json report.json
+dist\WormHunterCLI.exe scan C:\Users\Public --aggressive --threads 8
 ```
 
 常用选项：
@@ -187,8 +187,8 @@ dist\WormHunter.exe scan C:\Users\Public --aggressive --threads 8
 ### 3. 查杀
 
 ```bat
-dist\WormHunter.exe clean --quick
-dist\WormHunter.exe clean D:\ --full
+dist\WormHunterCLI.exe clean --quick
+dist\WormHunterCLI.exe clean D:\ --full
 ```
 
 `clean` 只自动处理 Hash 命中或分数 ≥5 的 High 项；中危项保留在报告中供人工判断。清理前建议先跑一次 `scan` 并保留 JSON 报告。
@@ -196,9 +196,9 @@ dist\WormHunter.exe clean D:\ --full
 ### 4. 隔离区
 
 ```bat
-dist\WormHunter.exe list-quarantine
-dist\WormHunter.exe restore 20261218134202-78c45f65
-dist\WormHunter.exe restore all
+dist\WormHunterCLI.exe list-quarantine
+dist\WormHunterCLI.exe restore 20261218134202-78c45f65
+dist\WormHunterCLI.exe restore all
 ```
 
 - 每个隔离文件独立 AES-256 密钥（密钥保存在本地 `quarantine\manifest.tsv`）。
@@ -208,8 +208,8 @@ dist\WormHunter.exe restore all
 ### 5. 自定义哈希与状态
 
 ```bat
-dist\WormHunter.exe status
-dist\WormHunter.exe lookup 44d88612fea8a8f36de82e1278abb02f
+dist\WormHunterCLI.exe status
+dist\WormHunterCLI.exe lookup 44d88612fea8a8f36de82e1278abb02f
 ```
 
 自定义哈希文件：`%LOCALAPPDATA%\WormHunter\db\custom-hashes.txt`
@@ -233,14 +233,14 @@ dist\WormHunter.exe lookup 44d88612fea8a8f36de82e1278abb02f
 一次性测试数据准备（ClamAV + 前 8 份 VirusShare）：
 
 ```bat
-dist\WormHunter.exe update --data .testdata\data --vs-limit 8
+dist\WormHunterCLI.exe update --data .testdata\data --vs-limit 8
 powershell -NoProfile -ExecutionPolicy Bypass -File tests\run-tests.ps1
 ```
 
 测试脚本会把 exe 复制到 `%LOCALAPPDATA%\WormHunterTest` 后运行，避免工作区低完整性标签影响注册表写入测试。测试夹具均为无害合成文件，不包含真实恶意样本。
 
 图形界面与实时防护的手工验收流程（确认威胁 + 通知）：
-1. 启动 `WormHunterUI.exe`，确认状态栏显示“实时防护运行中”；
+1. 启动 `WormHunter.exe`，确认状态栏显示“实时防护运行中”；
 2. 创建一个无害合成文件，把它的 MD5 以 `<md5> <名称>` 格式写入 `%LOCALAPPDATA%\WormHunter\db\custom-hashes.txt`（测试完删除该行）；
 3. 把该文件放到桌面，约 2–4 秒后主列表应实时出现“确认 / 已隔离”，右侧通知中心出现“已查杀威胁”通知，内容包含动作、文件路径、命中规则；隔离区计数 +1，可在“隔离区”页恢复。
 4. 再创建一个隐藏的 `test.pdf.exe`（普通启发式样本）：应只显示琥珀色“可疑”，不自动隔离、不弹系统通知，用于验证不会误删。

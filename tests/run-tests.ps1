@@ -5,10 +5,10 @@ param(
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 if ([string]::IsNullOrEmpty($Exe)) {
-    $srcExe = Join-Path $root "dist\WormHunter.exe"
+    $srcExe = Join-Path $root "dist\WormHunterCLI.exe"
     $stage = Join-Path $env:LOCALAPPDATA "WormHunterTest"
     New-Item -ItemType Directory -Path $stage -Force | Out-Null
-    $Exe = Join-Path $stage "WormHunter.exe"
+    $Exe = Join-Path $stage "WormHunterCLI.exe"
     Copy-Item -Force $srcExe $Exe
 }
 if ([string]::IsNullOrEmpty($DataDir)) { $DataDir = Join-Path $root ".testdata\data" }

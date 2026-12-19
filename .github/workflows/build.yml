@@ -17,12 +17,12 @@ jobs:
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 
-      - name: Smoke test CLI
+      - name: Smoke test build
         shell: powershell
         run: |
-          .\dist\WormHunter.exe version
-          .\dist\WormHunter.exe status --data .\.ci-data
-          Test-Path .\dist\WormHunterUI.exe
+          .\dist\WormHunterCLI.exe version
+          .\dist\WormHunterCLI.exe status --data .\.ci-data
+          if (!(Test-Path .\dist\WormHunter.exe)) { throw "WormHunter.exe missing" }
 
       - name: Upload executables
         uses: actions/upload-artifact@v4
@@ -30,5 +30,5 @@ jobs:
           name: WormHunter-win-x64
           path: |
             dist/WormHunter.exe
-            dist/WormHunterUI.exe
+            dist/WormHunterCLI.exe
           if-no-files-found: error
