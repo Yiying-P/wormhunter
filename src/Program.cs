@@ -136,6 +136,7 @@ namespace WormHunter
                     case "--aggressive": o.Aggressive = true; break;
                     case "--no-persistence": o.Persistence = false; break;
                     case "--no-heuristics": o.Heuristics = false; break;
+                    case "--hash-only": o.Heuristics = false; o.Persistence = false; break;
                     case "--follow-links": o.FollowLinks = true; break;
                     case "--no-cache": o.UseCache = false; break;
                     case "--json":
@@ -216,6 +217,7 @@ namespace WormHunter
         private static void PrintUsage()
         {
             Log.Plain(VersionInfo.Name + " " + VersionInfo.Version + " - Windows 蠕虫专杀 / 快速哈希查杀");
+            Log.Plain("默认高精度模式：仅病毒库哈希命中会标记为“确认”并自动隔离；启发式结果仅为“可疑”提示，不自动删除。");
             Log.Plain("");
             Log.Plain("用法:");
             Log.Plain("  WormHunter scan [路径...] [选项]        扫描（默认快速扫描；给定路径时只扫这些路径）");
@@ -229,7 +231,8 @@ namespace WormHunter
             Log.Plain("  --quick            快速扫描启动项/临时目录/用户目录/可移动磁盘（默认）");
             Log.Plain("  --full             全盘扫描所有固定磁盘与可移动磁盘");
             Log.Plain("  --fix              检测后隔离高危文件并清理持久化项");
-            Log.Plain("  --aggressive       降低启发式阈值（误报会增加，清理前先用隔离区确认）");
+            Log.Plain("  --aggressive       启用宽松启发式（仅建议高级用户；误报会增加，默认不启用）");
+            Log.Plain("  --hash-only        只按病毒库哈希判断，完全关闭启发式与持久化启发式（最高准确率）");
             Log.Plain("  --threads N        并发线程数（默认 2-8）");
             Log.Plain("  --max-size MB      单文件哈希上限（默认 256 MB）");
             Log.Plain("  --exclude PATH     排除目录（可重复）");

@@ -11,7 +11,7 @@ namespace WormHunter
     public static class VersionInfo
     {
         public const string Name = "WormHunter";
-        public const string Version = "1.1.0";
+        public const string Version = "1.2.0";
     }
 
     public sealed class Detection
@@ -307,6 +307,29 @@ namespace WormHunter
                 if (!File.Exists(path)) return false;
                 System.Security.Cryptography.X509Certificates.X509Certificate.CreateFromSignedFile(path);
                 return true;
+            }
+            catch { return false; }
+        }
+
+        public static bool IsSignatureValid(string path)
+        {
+            return Authenticode.IsValid(path);
+        }
+
+        public static bool IsTrustedInstallPath(string path)
+        {
+            try
+            {
+                string full = Path.GetFullPath(path);
+                string windir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+                string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+                string pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+                string pfc = Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFiles);
+                if (!string.IsNullOrEmpty(windir) && Util.IsSubPath(full, windir)) return true;
+                if (!string.IsNullOrEmpty(pf) && Util.IsSubPath(full, pf)) return true;
+                if (!string.IsNullOrEmpty(pf86) && Util.IsSubPath(full, pf86)) return true;
+                if (!string.IsNullOrEmpty(pfc) && Util.IsSubPath(full, pfc)) return true;
+                return false;
             }
             catch { return false; }
         }

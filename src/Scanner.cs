@@ -423,7 +423,7 @@ namespace WormHunter
             _opts = opts;
             _paths = paths;
             _db = db;
-            _heuristics = new HeuristicEngine(db);
+            _heuristics = new HeuristicEngine(db, opts.Aggressive);
             _cache = opts.UseCache ? new ScanCache(paths.CacheFile) : null;
             _startupDirs = FileWalker.StartupDirs();
         }
@@ -816,7 +816,7 @@ namespace WormHunter
             catch { }
             bool signed = false;
             if (HeuristicEngine.IsExecutable(path) && ext != ".lnk" && ext != ".vbs" && ext != ".js" && ext != ".bat" && ext != ".cmd" && ext != ".ps1" && ext != ".hta" && ext != ".wsf")
-                signed = Util.IsSigned(path);
+                signed = Util.IsSignatureValid(path);
             List<HeuristicHit> hits = _heuristics.AnalyzeFile(path, fc, head, headLen, signed);
             if (hits.Count == 0) return;
             int total = 0;
@@ -838,11 +838,20 @@ namespace WormHunter
             det.Target = path;
             det.Rule = string.Join("+", rules.ToArray());
             det.Score = total;
-            det.Severity = Util.SeverityFromScore(total);
             det.Detail = detail.ToString();
             det.Md5 = md5; det.Sha256 = sha; det.Size = size;
-            int cleanThreshold = _opts.Aggressive ? 4 : 5;
-            det.AutoClean = total >= cleanThreshold;
+            if (_opts.Aggressive)
+            {
+                det.Severity = Util.SeverityFromScore(total);
+                det.AutoClean = total >= 4;
+            }
+            else
+            {
+                // Precision mode: heuristic findings are review hints ("可疑"), never confirmed
+                // threats and never auto-quarantined. Only hash matches above are confirmed.
+                det.Severity = "Medium";
+                det.AutoClean = false;
+            }
             _report.Add(det);
         }
 

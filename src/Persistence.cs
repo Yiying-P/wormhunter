@@ -80,9 +80,24 @@ namespace WormHunter
             d.Target = target;
             d.Rule = string.Join("+", rules.ToArray());
             d.Score = total;
-            d.Severity = Util.SeverityFromScore(total);
             d.Detail = (string.IsNullOrEmpty(detailPrefix) ? "" : detailPrefix + " | ") + detail.ToString();
-            d.AutoClean = total >= 5;
+            if (total >= 100)
+            {
+                // Hash-confirmed target: authoritative.
+                d.Severity = "High";
+                d.AutoClean = true;
+            }
+            else if (_heuristics.Aggressive)
+            {
+                d.Severity = Util.SeverityFromScore(total);
+                d.AutoClean = total >= 5;
+            }
+            else
+            {
+                // Precision mode: persistence heuristics are review hints only.
+                d.Severity = "Medium";
+                d.AutoClean = false;
+            }
             item.Detection = d;
             _items.Add(item);
             _report.Add(d);

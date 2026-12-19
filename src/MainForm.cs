@@ -73,7 +73,7 @@ namespace WormHunter
         private ListView _lvQuarantine;
         private Button _btnQuick, _btnFull, _btnClean, _btnUpdate, _btnStop, _btnRefreshQ, _btnRestoreAll, _btnUpdateNow;
         private Button _btnRestoreSelected, _btnSaveSettings, _btnOpenData;
-        private CheckBox _chkRealtime, _chkAutoQuarantine, _chkMinimize, _chkAutoStart;
+        private CheckBox _chkRealtime, _chkAutoQuarantine, _chkHashOnly, _chkMinimize, _chkAutoStart;
         private ComboBox _cmbUpdate;
 
         private NotifyIcon _tray;
@@ -206,7 +206,7 @@ namespace WormHunter
             stats.Padding = new Padding(8, 4, 8, 4);
             for (int i = 0; i < 4; i++) stats.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25F));
             _lblScanned = AddStatCard(stats, 0, "已扫描文件", "0");
-            _lblThreats = AddStatCard(stats, 1, "发现威胁", "0");
+            _lblThreats = AddStatCard(stats, 1, "发现项（确认/可疑）", "0");
             _lblCleaned = AddStatCard(stats, 2, "已处理", "0");
             _lblSigCount = AddStatCard(stats, 3, "病毒库签名", "0");
 
@@ -412,17 +412,19 @@ namespace WormHunter
             // --- realtime card ---
             Panel c2 = new Panel();
             c2.Dock = DockStyle.Top;
-            c2.Height = 138;
+            c2.Height = 162;
             c2.BackColor = Card;
             c2.Margin = new Padding(0, 0, 0, 12);
-            Label t2 = MakeCardTitle("实时防护与 Windows 通知", 16, 10);
-            _chkRealtime = MakeCheck("启用实时防护（监控桌面、下载、文档、临时目录、启动项与可移动磁盘）", 16, 38);
+            Label t2 = MakeCardTitle("实时防护、准确性与 Windows 通知", 16, 10);
+            _chkRealtime = MakeCheck("启用实时防护（监控桌面、下载、文档、临时目录、启动项与可移动磁盘）", 16, 36);
             _chkRealtime.BackColor = Card;
-            _chkAutoQuarantine = MakeCheck("实时发现高分蠕虫样本时自动隔离（AES 隔离，可随时恢复）", 16, 64);
+            _chkAutoQuarantine = MakeCheck("自动隔离：仅对病毒库哈希确认的文件生效；启发式“可疑”项只提示、不删除", 16, 60);
             _chkAutoQuarantine.BackColor = Card;
-            Label d2 = MakeCardText("若 Windows 开启“请勿打扰”，通知横幅会被静音，但仍会进入右侧通知中心；手动扫描阶段会暂停实时检查。", 16, 98);
+            _chkHashOnly = MakeCheck("仅哈希模式：关闭全部启发式规则，只按病毒库哈希判断（最高准确率）", 16, 84);
+            _chkHashOnly.BackColor = Card;
+            Label d2 = MakeCardText("“请勿打扰”会静音通知横幅，但记录仍会进入右侧通知中心；手动扫描阶段会暂停实时检查。", 16, 116);
             d2.Font = new Font("Microsoft YaHei UI", 8F);
-            c2.Controls.AddRange(new Control[] { t2, _chkRealtime, _chkAutoQuarantine, d2 });
+            c2.Controls.AddRange(new Control[] { t2, _chkRealtime, _chkAutoQuarantine, _chkHashOnly, d2 });
 
             // --- tray card ---
             Panel c3 = new Panel();
@@ -662,6 +664,7 @@ namespace WormHunter
             _cmbUpdate.SelectedIndex = idx;
             _chkRealtime.Checked = _settings.RealTimeMonitor;
             _chkAutoQuarantine.Checked = _settings.AutoQuarantine;
+            _chkHashOnly.Checked = _settings.HashOnly;
             _chkMinimize.Checked = _settings.MinimizeToTray;
             _chkAutoStart.Checked = _settings.AutoStart;
         }
@@ -674,6 +677,7 @@ namespace WormHunter
             _settings.AutoUpdateHours = hours[idx];
             _settings.RealTimeMonitor = _chkRealtime.Checked;
             _settings.AutoQuarantine = _chkAutoQuarantine.Checked;
+            _settings.HashOnly = _chkHashOnly.Checked;
             _settings.MinimizeToTray = _chkMinimize.Checked;
             _settings.AutoStart = _chkAutoStart.Checked;
             _settings.Save(_paths);
@@ -683,7 +687,7 @@ namespace WormHunter
             else
                 _lblStatus.Text = "设置已保存（开机启动设置失败：" + err + "）";
             SetupRealtimeWatchers();
-            EnqueueToast("WormHunter 设置已保存", "自动更新：" + _cmbUpdate.SelectedItem + "；实时防护：" + (_settings.RealTimeMonitor ? "开启" : "关闭") + "；自动隔离：" + (_settings.AutoQuarantine ? "开启" : "关闭"), false);
+            EnqueueToast("WormHunter 设置已保存", "自动更新：" + _cmbUpdate.SelectedItem + "；实时防护：" + (_settings.RealTimeMonitor ? "开启" : "关闭") + "；模式：" + (_settings.HashOnly ? "仅哈希" : "精准（哈希+强特征）"), false);
         }
 
         private bool ApplyAutoStart(bool enable, out string error)
@@ -745,7 +749,9 @@ namespace WormHunter
             opts.Quick = quick; opts.Fix = fix;
             opts.Threads = Math.Max(2, Math.Min(8, Environment.ProcessorCount));
             opts.MaxFileSize = 256L * 1024 * 1024;
-            opts.Persistence = true; opts.Heuristics = true; opts.UseCache = true;
+            opts.Heuristics = !_settings.HashOnly;
+            opts.Persistence = !_settings.HashOnly;
+            opts.UseCache = true;
             opts.WriteLog = false; opts.Json = false;
             opts.DataDir = _paths.DataDir;
 
@@ -804,10 +810,11 @@ namespace WormHunter
                 return;
             }
             int high = report.CountSeverity("High");
-            string summary = "扫描完成：检查 " + report.FilesScanned.ToString("N0") + " 个文件 / " + Util.FormatBytes(report.BytesScanned) + "，发现 " + report.Detections.Count + " 项（高危 " + high + "），用时 " + report.Seconds.ToString("0.0") + " 秒";
+            int medium = report.CountSeverity("Medium");
+            string summary = "扫描完成：检查 " + report.FilesScanned.ToString("N0") + " 个文件 / " + Util.FormatBytes(report.BytesScanned) + "，发现 " + report.Detections.Count + " 项（确认 " + high + "，可疑 " + medium + "），用时 " + report.Seconds.ToString("0.0") + " 秒";
             if (report.Fixed) summary += "；已处理 " + _cleanedDisplayCount + " 项";
             _lblStatus.Text = summary;
-            if (report.Detections.Count > 0)
+            if (high > 0 || (report.Fixed && _cleanedDisplayCount > 0))
             {
                 EnqueueToast(fix ? "WormHunter 查杀完成" : "WormHunter 扫描完成", summary, high > 0);
             }
@@ -872,8 +879,10 @@ namespace WormHunter
         private ListViewItem AddRow(Detection d)
         {
             if (d == null) return null;
+            string sevText = string.Equals(d.Severity, "High", StringComparison.OrdinalIgnoreCase) ? "确认" :
+                (string.Equals(d.Severity, "Medium", StringComparison.OrdinalIgnoreCase) ? "可疑" : (d.Severity ?? ""));
             ListViewItem item = new ListViewItem(DateTime.Now.ToString("HH:mm:ss"));
-            item.SubItems.Add(d.Severity ?? "");
+            item.SubItems.Add(sevText);
             item.SubItems.Add(d.Category ?? "");
             item.SubItems.Add(d.CleanAction ?? "");
             item.SubItems.Add(d.Target ?? "");
@@ -1247,7 +1256,7 @@ namespace WormHunter
             opts.Quick = false;
             opts.Fix = _settings.AutoQuarantine;
             opts.Persistence = false;
-            opts.Heuristics = true;
+            opts.Heuristics = !_settings.HashOnly;
             opts.Threads = Math.Max(1, Math.Min(2, Environment.ProcessorCount / 2));
             opts.MaxFileSize = 64L * 1024 * 1024;
             opts.MaxSizeExplicit = true;

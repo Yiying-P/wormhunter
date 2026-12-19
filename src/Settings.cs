@@ -11,6 +11,7 @@ namespace WormHunter
         public int AutoUpdateHours = 24;       // 0 = disabled
         public bool RealTimeMonitor = true;
         public bool AutoQuarantine = true;
+        public bool HashOnly = false;
         public bool MinimizeToTray = true;
         public bool AutoStart = false;
         public DateTime LastUpdateUtc = DateTime.MinValue;
@@ -40,6 +41,7 @@ namespace WormHunter
                             break;
                         case "realtimemonitor": s.RealTimeMonitor = ParseBool(val, true); break;
                         case "autoquarantine": s.AutoQuarantine = ParseBool(val, true); break;
+                        case "hashonly": s.HashOnly = ParseBool(val, false); break;
                         case "minimizetotray": s.MinimizeToTray = ParseBool(val, true); break;
                         case "autostart": s.AutoStart = ParseBool(val, false); break;
                         case "lastupdateutc":
@@ -71,6 +73,7 @@ namespace WormHunter
                 sb.AppendLine("AutoUpdateHours=" + AutoUpdateHours);
                 sb.AppendLine("RealTimeMonitor=" + (RealTimeMonitor ? "1" : "0"));
                 sb.AppendLine("AutoQuarantine=" + (AutoQuarantine ? "1" : "0"));
+                sb.AppendLine("HashOnly=" + (HashOnly ? "1" : "0"));
                 sb.AppendLine("MinimizeToTray=" + (MinimizeToTray ? "1" : "0"));
                 sb.AppendLine("AutoStart=" + (AutoStart ? "1" : "0"));
                 sb.AppendLine("LastUpdateUtc=" + LastUpdateUtc.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture));

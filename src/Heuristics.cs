@@ -25,6 +25,9 @@ namespace WormHunter
     public sealed class HeuristicEngine
     {
         private readonly SignatureDatabase _db;
+        private readonly bool _aggressive;
+
+        public bool Aggressive { get { return _aggressive; } }
 
         private static readonly Regex DoubleExtension = new Regex(
             @"\.(?:doc|docx|xls|xlsx|ppt|pptx|pdf|jpg|jpeg|png|gif|bmp|txt|rtf|mp4|avi|mkv|mp3|wav|zip|rar|7z|iso|csv)\.(?:exe|scr|pif|com|bat|cmd|vbs|vbe|js|jse|wsf|wsh|hta|ps1|reg)$",
@@ -57,7 +60,11 @@ namespace WormHunter
             "dwm.exe", "fontdrvhost.exe", "runtimebroker.exe", "sihost.exe", "ctfmon.exe", "conhost.exe"
         };
 
-        public HeuristicEngine(SignatureDatabase db) { _db = db; }
+        public HeuristicEngine(SignatureDatabase db, bool aggressive)
+        {
+            _db = db;
+            _aggressive = aggressive;
+        }
 
         public static bool IsScript(string path) { return Util.ScriptExtensions.Contains(Path.GetExtension(path) ?? ""); }
         public static bool IsExecutable(string path)
@@ -102,6 +109,7 @@ namespace WormHunter
 
         public List<HeuristicHit> AnalyzeFile(string path, FileContext ctx, byte[] head, int headLen, bool signed)
         {
+            if (!_aggressive) return AnalyzeFilePrecise(path, ctx, head, headLen, signed);
             List<HeuristicHit> hits = new List<HeuristicHit>();
             string ext = (Path.GetExtension(path) ?? "").ToLowerInvariant();
             string name = Path.GetFileName(path);
@@ -240,8 +248,145 @@ namespace WormHunter
             return hits;
         }
 
+        private static bool HasHiddenOrSystemAttribute(string path)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(path) || !File.Exists(path)) return false;
+                FileAttributes a = File.GetAttributes(path);
+                return (a & (FileAttributes.Hidden | FileAttributes.System)) != 0;
+            }
+            catch { return false; }
+        }
+
+        /// <summary>
+        /// Precision mode (default). Rules here require strong context and never claim a file
+        /// is malicious on generic strings/APIs. Trusted signatures and install directories are
+        /// skipped; results are presented as "可疑，仅提示" and are never auto-quarantined.
+        /// </summary>
+        private List<HeuristicHit> AnalyzeFilePrecise(string path, FileContext ctx, byte[] head, int headLen, bool signedValid)
+        {
+            List<HeuristicHit> hits = new List<HeuristicHit>();
+            if (signedValid || Util.IsTrustedInstallPath(path)) return hits;
+
+            string ext = (Path.GetExtension(path) ?? "").ToLowerInvariant();
+            string name = Path.GetFileName(path);
+            bool isExe = IsExecutable(path);
+            bool isVbScript = ext == ".vbs" || ext == ".vbe" || ext == ".js" || ext == ".jse" || ext == ".wsf" || ext == ".wsh";
+
+            // Hidden autorun.inf on a drive root pointing to an unsigned hidden executable.
+            if (string.Equals(name, "autorun.inf", StringComparison.OrdinalIgnoreCase) && (ctx.IsHidden || ctx.IsSystemAttr))
+            {
+                string autoTarget = ParseAutorunTarget(path);
+                if (autoTarget != null && IsExecutable(autoTarget) && HasHiddenOrSystemAttribute(autoTarget) && !Util.IsSignatureValid(autoTarget))
+                    hits.Add(new HeuristicHit("Autorun.InfHiddenTarget", 5, "隐藏的 autorun.inf 指向未签名的隐藏可执行文件: " + autoTarget));
+            }
+
+            // Hidden double-extension executable (e.g. invoice.pdf.exe with Hidden attribute).
+            if (DoubleExtension.IsMatch(name) && ctx.IsHidden && isExe)
+                hits.Add(new HeuristicHit("DoubleExtension.Hidden", 4, "隐藏的双扩展名可执行文件: " + name));
+
+            // System process name in a user-writable location.
+            if (SystemNames.Contains(name) && !IsSystemBinaryPath(path) && isExe &&
+                (IsUserWritable(path) || ctx.IsStartup || ctx.IsRoot || ctx.IsRemovable))
+                hits.Add(new HeuristicHit("SystemMasquerade.UserWritable", 4, "用户可写目录中的系统进程同名文件: " + path));
+
+            // Target of a hidden autorun.inf, itself hidden/system.
+            if (ctx.IsAutorunTarget && isExe && (ctx.IsHidden || ctx.IsSystemAttr) && HasHiddenOrSystemAttribute(ctx.AutorunSource))
+                hits.Add(new HeuristicHit("Autorun.HiddenTarget", 5, "被隐藏的 autorun.inf 指向: " + (ctx.AutorunSource ?? "")));
+
+            if (head == null || headLen <= 0) return hits;
+
+            // Self-replicating VBS/JS/WSF worm script: FSO + copy + drive enumeration + self reference,
+            // and it must live in a worm-relevant location (startup/temp/root/removable or hidden).
+            if (isVbScript)
+            {
+                string text = Encoding.UTF8.GetString(head, 0, headLen);
+                bool fso = Contains(text, "Scripting.FileSystemObject") || (Contains(text, "ActiveXObject") && Contains(text, "FileSystemObject"));
+                bool copy = ContainsAny(text, "CopyFile", "CopyFolder");
+                bool drives = ContainsAny(text, "GetDrive", ".Drives", "DriveType", "GetLogicalDrives");
+                bool selfRef = ContainsAny(text, "WScript.ScriptFullName", "WScript.ScriptName", "ScriptFullName", "ScriptName", "%~f0", "copy %0");
+                bool riskyLocation = ctx.IsStartup || ctx.IsTemp || ctx.IsRoot || ctx.IsRemovable || ctx.IsHidden;
+                if (fso && copy && drives && selfRef && riskyLocation)
+                    hits.Add(new HeuristicHit("WormScript.SelfReplicating", 5, "脚本通过 FileSystemObject 枚举磁盘并复制自身，且位于启动/临时/磁盘根/可移动盘或隐藏位置"));
+            }
+
+            // Shortcut in startup/root/removable pointing at an encoded command or remote script host.
+            if (ext == ".lnk" && (ctx.IsStartup || ctx.IsRoot || ctx.IsRemovable))
+            {
+                string ascii = Encoding.ASCII.GetString(head, 0, headLen);
+                string uni = Encoding.Unicode.GetString(head, 0, headLen - (headLen & 1));
+                string text = ascii + "\n" + uni;
+                if ((Contains(text, "powershell") || Contains(text, "mshta") || Contains(text, "wscript")) &&
+                    (Contains(text, "FromBase64String") || Contains(text, "-enc") || Contains(text, "javascript:") || Contains(text, "http://") || Contains(text, "https://")))
+                    hits.Add(new HeuristicHit("LNK.EncodedOrRemoteTarget", 4, "启动/根目录快捷方式指向编码命令或远程脚本宿主"));
+            }
+
+            return hits;
+        }
+
+        /// <summary>Precision command analysis: hash hits are authoritative; everything else is a review hint.</summary>
+        private List<HeuristicHit> AnalyzeCommandPrecise(string command, string category, out string executablePath)
+        {
+            List<HeuristicHit> hits = new List<HeuristicHit>();
+            executablePath = "";
+            if (string.IsNullOrEmpty(command)) return hits;
+            string cmd = command.Trim();
+
+            string exe = Util.ExtractExecutable(cmd);
+            executablePath = exe;
+            if (!string.IsNullOrEmpty(exe))
+            {
+                bool exists = File.Exists(exe);
+                if (exists && _db != null && _db.HasAny)
+                {
+                    try
+                    {
+                        string md5, sha;
+                        Hashing.HashFile(exe, _db.Md5Count > 0, _db.Sha256Count > 0, out md5, out sha);
+                        SignatureMatch m = _db.Match(md5, sha);
+                        if (m.Found)
+                        {
+                            hits.Add(new HeuristicHit("Command.HashMatch", 100, "目标文件命中病毒库: " + exe));
+                            return hits;
+                        }
+                    }
+                    catch { }
+                }
+                if (exists && Util.IsSignatureValid(exe)) return hits;
+                if (!string.IsNullOrEmpty(exe) && Util.IsTrustedInstallPath(exe)) return hits;
+
+                string low = exe.ToLowerInvariant();
+                string baseName = "";
+                try { baseName = Path.GetFileName(exe); } catch { }
+                bool tempExe = low.Contains("\\temp\\") || low.Contains("\\users\\public\\");
+                if (exists && tempExe)
+                    hits.Add(new HeuristicHit("Command.TempUnsignedExecutable", 4, "未签名的临时目录/公共目录可执行文件: " + exe));
+                else if (exists && RandomName.IsMatch(baseName) && IsUserWritable(exe))
+                    hits.Add(new HeuristicHit("Command.UserWritableRandomExecutable", 3, "用户可写目录中的随机命名未签名文件: " + exe));
+                if (SystemNames.Contains(baseName) && exe.IndexOf("\\", StringComparison.Ordinal) >= 0 && !IsSystemBinaryPath(exe))
+                    hits.Add(new HeuristicHit("Command.SystemMasquerade", 4, "伪装系统进程名: " + exe));
+            }
+
+            string lowCmd = cmd.ToLowerInvariant();
+            bool tempArg = lowCmd.Contains("\\temp\\") || lowCmd.Contains("\\users\\public\\");
+            bool appArg = lowCmd.Contains("\\appdata\\") || lowCmd.Contains("\\programdata\\");
+            if (tempArg || appArg)
+            {
+                if (EncodedPowershell.IsMatch(cmd))
+                    hits.Add(new HeuristicHit("Command.EncodedPowerShellUserWritableArg", 3, "编码 PowerShell 引用临时/用户可写目录脚本（仅提示）"));
+                else if (Regex.IsMatch(cmd, @"(?:wscript|cscript|mshta)(?:\.exe)?\b", RegexOptions.IgnoreCase) &&
+                         Regex.IsMatch(cmd, @"\.(?:vbs|vbe|js|jse|wsf|hta)\b", RegexOptions.IgnoreCase))
+                    hits.Add(new HeuristicHit("Command.ScriptHostUserWritableArg", 3, "脚本宿主引用临时/用户可写目录脚本（仅提示）"));
+            }
+            if (MshtaRemote.IsMatch(cmd))
+                hits.Add(new HeuristicHit("Command.MshtaRemote", 3, "mshta 直接执行远程脚本（仅提示）"));
+            return hits;
+        }
+
         public List<HeuristicHit> AnalyzeCommand(string command, string category, out string executablePath)
         {
+            if (!_aggressive) return AnalyzeCommandPrecise(command, category, out executablePath);
             List<HeuristicHit> hits = new List<HeuristicHit>();
             executablePath = "";
             if (string.IsNullOrEmpty(command)) return hits;
